@@ -1,0 +1,12 @@
+-r requirements-gemini-live.txt
+fastapi
+pydantic>=2,<3
+langchain-core
+langchain-google-genai
+python-dotenv
+python-multipart
+SpeechRecognition
+edge-tts
+miniaudio
+Pillow
+pypdf

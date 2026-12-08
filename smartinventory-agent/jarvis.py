@@ -37,11 +37,19 @@ inventory_api_url = (
     or "http://localhost:5239"
 )
 
-def inventory_request(method, path, payload=None):
+def inventory_request(method, path, payload=None, *, expected_quantity=None):
     """Make one API request. Write requests are never retried here."""
     is_write = method in {"POST", "PUT", "DELETE"}
     headers = {"Accept": "application/json"}
     body = None
+
+    if is_write:
+        headers["X-Inventory-Source"] = "Jarvis"
+
+    if expected_quantity is not None:
+        if type(expected_quantity) is not int or not 0 <= expected_quantity <= 2147483647:
+            return validation_error("The current stock quantity is invalid. Read the product again.")
+        headers["X-Expected-Quantity"] = str(expected_quantity)
 
     if payload is not None:
         body = json.dumps(payload, allow_nan=False).encode("utf-8")
@@ -176,8 +184,10 @@ def read_product(product_id):
         or product["id"] != product_id
         or not isinstance(product.get("name"), str)
         or not isinstance(product.get("sku"), str)
+        or type(product.get("quantity")) is not int
+        or not 0 <= product["quantity"] <= 2147483647
     ):
-        return validation_error("Product details must include the correct id, name and sku.")
+        return validation_error("Product details must include the correct id, name, sku and valid quantity.")
 
     return {"ok": True, "product": product}
 
@@ -419,7 +429,10 @@ def update_product(
         if not sku_check["ok"]:
             return sku_check
 
-    result = inventory_request("PUT", f"/products/{product_id}", payload)
+    result = inventory_request(
+        "PUT", f"/products/{product_id}", payload,
+        expected_quantity=product["quantity"],
+    )
     if not result["ok"]:
         return result
 
@@ -446,7 +459,10 @@ def delete_product(product_id: int, expected_sku: str) -> dict:
     if product["sku"].strip().casefold() != expected_sku.strip().casefold():
         return validation_error("Product ID and expected SKU do not match. Search again.")
 
-    result = inventory_request("DELETE", f"/products/{product_id}")
+    result = inventory_request(
+        "DELETE", f"/products/{product_id}",
+        expected_quantity=product["quantity"],
+    )
     if not result["ok"]:
         return result
 
