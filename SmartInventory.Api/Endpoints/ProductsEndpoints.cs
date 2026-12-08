@@ -1,8 +1,9 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using SmartInventory.Api.Data;
 using SmartInventory.Api.Dtos;
 using SmartInventory.Api.Models;
-using Microsoft.Data.Sqlite;
+using Npgsql;
 
 namespace SmartInventory.Api.Endpoints;
 
@@ -57,8 +58,15 @@ public static class ProductsEndpoints
         // POST /products
         app.MapPost("/products", async (
             CreateProductDto newProduct,
-            InventoryContext dbContext) =>
+            HttpRequest request,
+            InventoryContext dbContext,
+            CancellationToken cancellationToken) =>
         {
+            if (!TryReadSource(request, out var source))
+            {
+                return Results.BadRequest("X-Inventory-Source must be Manual, Jarvis or Import.");
+            }
+
             if (string.IsNullOrWhiteSpace(newProduct.Name) ||
                 string.IsNullOrWhiteSpace(newProduct.Sku))
             {
@@ -114,15 +122,15 @@ public static class ProductsEndpoints
 
             dbContext.Products.Add(product);
 
-            try
+            RecordStockChange(
+                dbContext, product, 0, product.Quantity,
+                StockMovementType.StockIn, source, "Initial stock on product creation."
+            );
+
+            var saveError = await SaveProductAndHistoryAsync(dbContext, cancellationToken);
+            if (saveError is not null)
             {
-                await dbContext.SaveChangesAsync();
-            }
-            catch (DbUpdateException ex)
-                  when (ex.InnerException is SqliteException sqliteException &&
-                       sqliteException.SqliteExtendedErrorCode == 2067)
-            {
-                return Results.Conflict("This SKU already exists.");
+                return saveError;
             }
 
             ProductDetailsDto response = new(
@@ -146,13 +154,30 @@ public static class ProductsEndpoints
         app.MapPut("/products/{id:int}", async (
             int id,
             UpdateProductDto updatedProduct,
-            InventoryContext dbContext) =>
+            HttpRequest request,
+            InventoryContext dbContext,
+            CancellationToken cancellationToken) =>
         {
+            if (!TryReadSource(request, out var source))
+            {
+                return Results.BadRequest("X-Inventory-Source must be Manual, Jarvis or Import.");
+            }
+
+            if (!TryReadExpectedQuantity(request, out var expectedQuantity))
+            {
+                return Results.BadRequest("X-Expected-Quantity must be a non-negative whole number.");
+            }
+
             var product = await dbContext.Products.FindAsync(id);
 
             if (product is null)
             {
                 return Results.NotFound();
+            }
+
+            if (expectedQuantity.HasValue && product.Quantity != expectedQuantity.Value)
+            {
+                return StockConflict();
             }
 
             if (string.IsNullOrWhiteSpace(updatedProduct.Name) ||
@@ -198,6 +223,8 @@ public static class ProductsEndpoints
                 return Results.Conflict("This SKU already exists.");
             }
 
+            int quantityBefore = product.Quantity;
+
             product.Name = name;
             product.Sku = sku;
             product.CategoryId = updatedProduct.CategoryId;
@@ -205,37 +232,170 @@ public static class ProductsEndpoints
             product.Quantity = updatedProduct.Quantity;
             product.ReorderLevel = updatedProduct.ReorderLevel;
 
-            try
+            RecordStockChange(
+                dbContext, product, quantityBefore, product.Quantity,
+                StockMovementType.Adjustment, source, "Stock quantity changed through product update."
+            );
+
+            var saveError = await SaveProductAndHistoryAsync(dbContext, cancellationToken);
+            if (saveError is not null)
             {
-                await dbContext.SaveChangesAsync();
-            }
-            catch (DbUpdateException ex)
-                when (ex.InnerException is SqliteException sqliteException &&
-                      sqliteException.SqliteExtendedErrorCode == 2067)
-            {
-                return Results.Conflict("This SKU already exists.");
+                return saveError;
             }
 
             return Results.NoContent();
         });
 
         // DELETE /products/{id}
-app.MapDelete("/products/{id:int}", async (
-    int id,
-    InventoryContext dbContext) =>
-{
-    var product = await dbContext.Products.FindAsync(id);
+        app.MapDelete("/products/{id:int}", async (
+            int id,
+            HttpRequest request,
+            InventoryContext dbContext,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryReadSource(request, out var source))
+            {
+                return Results.BadRequest("X-Inventory-Source must be Manual, Jarvis or Import.");
+            }
 
-    if (product is null)
-    {
-        return Results.NotFound();
+            if (!TryReadExpectedQuantity(request, out var expectedQuantity))
+            {
+                return Results.BadRequest("X-Expected-Quantity must be a non-negative whole number.");
+            }
+
+            var product = await dbContext.Products.FindAsync(id);
+            if (product is null)
+            {
+                return Results.NotFound();
+            }
+
+            if (expectedQuantity.HasValue && product.Quantity != expectedQuantity.Value)
+            {
+                return StockConflict();
+            }
+
+            // The snapshot survives deletion. Existing history links are set
+            // to null by the database's ON DELETE SET NULL foreign key.
+            RecordStockChange(
+                dbContext, product, product.Quantity, 0,
+                StockMovementType.StockOut, source, "Remaining stock removed when product was deleted.",
+                keepProductLink: false
+            );
+
+            dbContext.Products.Remove(product);
+
+            var saveError = await SaveProductAndHistoryAsync(dbContext, cancellationToken);
+            if (saveError is not null)
+            {
+                return saveError;
+            }
+
+            return Results.NoContent();
+        });
     }
 
-    dbContext.Products.Remove(product);
+    private static void RecordStockChange(
+        InventoryContext dbContext,
+        Product product,
+        int quantityBefore,
+        int quantityAfter,
+        StockMovementType type,
+        StockMovementSource source,
+        string reason,
+        bool keepProductLink = true)
+    {
+        if (quantityBefore == quantityAfter)
+        {
+            return;
+        }
 
-    await dbContext.SaveChangesAsync();
+        dbContext.StockMovements.Add(new StockMovement
+        {
+            RequestId = Guid.NewGuid(),
+            Product = keepProductLink ? product : null,
+            ProductName = product.Name,
+            ProductSku = product.Sku,
+            Type = type,
+            QuantityBefore = quantityBefore,
+            QuantityChange = quantityAfter - quantityBefore,
+            QuantityAfter = quantityAfter,
+            Reason = reason,
+            Source = source,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+    }
 
-    return Results.NoContent();
-});
+    private static async Task<IResult?> SaveProductAndHistoryAsync(
+        InventoryContext dbContext,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            // One SaveChanges call commits product + history in one PostgreSQL
+            // transaction. An insert/update/delete failure rolls both back.
+            await dbContext.SaveChangesAsync(cancellationToken);
+            return null;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return StockConflict();
+        }
+        catch (DbUpdateException error)
+            when (error.InnerException is PostgresException pg &&
+                  pg.SqlState == PostgresErrorCodes.UniqueViolation &&
+                  pg.ConstraintName == "IX_Products_Sku")
+        {
+            return Results.Conflict("This SKU already exists.");
+        }
+    }
+
+    private static IResult StockConflict() => Results.Conflict(new
+    {
+        code = "stock_conflict",
+        detail = "The product or its stock changed. Reload the current product before submitting again."
+    });
+
+    private static bool TryReadSource(HttpRequest request, out StockMovementSource source)
+    {
+        // A caller-reported channel, not an authenticated user identity.
+        source = StockMovementSource.Manual;
+        if (!request.Headers.TryGetValue("X-Inventory-Source", out var value))
+        {
+            return true;
+        }
+
+        switch (value.ToString().Trim().ToLowerInvariant())
+        {
+            case "manual":
+                return true;
+            case "jarvis":
+                source = StockMovementSource.Jarvis;
+                return true;
+            case "import":
+                source = StockMovementSource.Import;
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static bool TryReadExpectedQuantity(HttpRequest request, out int? expectedQuantity)
+    {
+        expectedQuantity = null;
+        if (!request.Headers.TryGetValue("X-Expected-Quantity", out var value))
+        {
+            // Existing clients remain compatible. Updated clients send their
+            // previously loaded quantity to detect stale forms/tool reads.
+            return true;
+        }
+
+        if (!int.TryParse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture,
+                out int parsed) || parsed < 0)
+        {
+            return false;
+        }
+
+        expectedQuantity = parsed;
+        return true;
     }
 }
