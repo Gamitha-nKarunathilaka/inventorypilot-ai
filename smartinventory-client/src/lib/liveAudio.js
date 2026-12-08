@@ -1,3 +1,4 @@
+import { jarvisSocketUrl } from "./serviceUrls.js";
 export class LiveAudio {
   constructor({
     onEvent,
@@ -200,25 +201,13 @@ export class LiveAudio {
       this.microphone =
         this.context.createMediaStreamSource(stream);
 
-      const endpoint =
-        this.provider === "gemini"
-          ? "/agent/live"
-          : "/agent/voice/groq";
-
-      const url = new URL(
-        endpoint,
-        window.location.href
-      );
-
-      url.protocol =
-        url.protocol === "https:" ? "wss:" : "ws:";
-
-      this.socket = new WebSocket(url);
+      const endpoint = this.provider === "gemini" ? "/live" : "/voice/groq";
+      this.socket = new WebSocket(jarvisSocketUrl(endpoint));
       this.socket.binaryType = "arraybuffer";
 
       this.timer = setTimeout(() => {
         this.fail(
-          "Live connection timed out. Check Python and the Vite WebSocket proxy."
+          "Live connection timed out. Check the Jarvis server and the voice endpoint."
         );
       }, 20000);
 
@@ -322,7 +311,7 @@ export class LiveAudio {
 
       this.socket.onerror = () => {
         this.fail(
-          "Cannot connect to live voice. Check the Python server and /agent proxy."
+          "Cannot connect to live voice. Check the Jarvis server and the voice endpoint."
         );
       };
 

@@ -2,6 +2,8 @@ import { useState } from "react";
 
 import Sidebar, { Icon } from "./components/Sidebar.jsx";
 import ProductsSection from "./components/ProductsSection.jsx";
+import StockHistory from "./components/StockHistory.jsx";
+import AnalyticsPage from "./components/AnalyticsPage.jsx";
 import AddProductForm from "./components/AddProductForm.jsx";
 import InventoryAssistant from "./components/InventoryAssistant.jsx";
 import InventoryOverview from "./components/InventoryOverview.jsx";
@@ -28,12 +30,17 @@ export default function App() {
   const [inventoryView, setInventoryView] = useState("list");
   const [refreshKey, setRefreshKey] = useState(0);
   const [successMessage, setSuccessMessage] = useState("");
+  const [historyProduct, setHistoryProduct] = useState(null);
 
   const isCreatePage = activePage === "inventory" && inventoryView === "create";
+  const pageTitle = isCreatePage
+    ? "Add product"
+    : { overview: "Overview", inventory: "Inventory", history: "Stock history", analytics: "Analytics" }[activePage];
 
   function handlePageChange(page) {
     setSuccessMessage("");
     setInventoryView("list");
+    setHistoryProduct(null);
     setActivePage(page);
   }
 
@@ -43,6 +50,17 @@ export default function App() {
 
   function openOverview() {
     handlePageChange("overview");
+  }
+
+  function openProductHistory(product) {
+    setSuccessMessage("");
+    setInventoryView("list");
+    setHistoryProduct({
+      id: product.id,
+      name: product.name,
+      sku: product.sku,
+    });
+    setActivePage("history");
   }
 
   function openCreateProduct() {
@@ -84,57 +102,58 @@ export default function App() {
       <Sidebar activePage={activePage} onPageChange={handlePageChange} />
 
       <div className="min-w-0 flex-1">
-        <header className="jov-page-header flex min-h-[76px] items-center justify-between gap-4 border-b border-cyan-900/50 bg-[#04121e] px-5 py-4 lg:px-6">
-          <div>
-            <p className="text-[10px] tracking-[0.18em] text-slate-500">
-              SMART INVENTORY
-            </p>
-
-            <h1 className="mt-1 text-lg font-semibold">
-              {activePage === "overview"
-                ? "Overview"
-                : isCreatePage
-                  ? "Add product"
-                  : "Inventory"}
-            </h1>
-            {activePage === "overview" && (
-              <p className="jov-page-subtitle">
-                Inventory insights and your AI assistant, together.
+        {activePage !== "analytics" && (
+          <header className="jov-page-header flex min-h-[76px] items-center justify-between gap-4 border-b border-cyan-900/50 bg-[#04121e] px-5 py-4 lg:px-6">
+            <div>
+              <p className="text-[10px] tracking-[0.18em] text-slate-500">
+                SMART INVENTORY
               </p>
-            )}
-          </div>
 
-          <div className="jov-header-actions">
-            <button
-              type="button"
-              onClick={
-                activePage === "overview" || isCreatePage
-                  ? openInventory
-                  : openOverview
-              }
-              className="inline-flex items-center gap-2 rounded-lg border border-cyan-900/70 px-3 py-2 text-xs text-cyan-200 hover:border-cyan-500/60 hover:bg-cyan-500/5"
-            >
-              {activePage === "overview"
-                ? "Open inventory"
-                : isCreatePage
-                  ? "Back to products"
-                  : "Back to overview"}
+              <h1 className="mt-1 text-lg font-semibold">
+                {pageTitle}
+              </h1>
+              {activePage === "overview" && (
+                <p className="jov-page-subtitle">
+                  Inventory insights and your AI assistant, together.
+                </p>
+              )}
+            </div>
 
-              <Icon name="arrow" className="h-4 w-4" />
-            </button>
-
-            {activePage === "overview" && (
+            <div className="jov-header-actions">
               <button
                 type="button"
-                onClick={openCreateProduct}
-                className="jov-add-button"
+                onClick={
+                  activePage === "overview" ||
+                  activePage === "analytics" ||
+                  activePage === "history" ||
+                  isCreatePage
+                    ? openInventory
+                    : openOverview
+                }
+                className="inline-flex items-center gap-2 rounded-lg border border-cyan-900/70 px-3 py-2 text-xs text-cyan-200 hover:border-cyan-500/60 hover:bg-cyan-500/5"
               >
-                <span aria-hidden="true">+</span>
-                Add product
+                {activePage === "overview" || activePage === "analytics"
+                  ? "Open inventory"
+                  : isCreatePage || activePage === "history"
+                    ? "Back to products"
+                    : "Back to overview"}
+
+                <Icon name="arrow" className="h-4 w-4" />
               </button>
-            )}
-          </div>
-        </header>
+
+              {activePage === "overview" && (
+                <button
+                  type="button"
+                  onClick={openCreateProduct}
+                  className="jov-add-button"
+                >
+                  <span aria-hidden="true">+</span>
+                  Add product
+                </button>
+              )}
+            </div>
+          </header>
+        )}
 
         <main
           id="main-content"
@@ -146,6 +165,20 @@ export default function App() {
               refreshKey={refreshKey}
               onOpenInventory={openInventory}
               onInventoryChanged={handleInventoryChanged}
+            />
+          ) : activePage === "history" ? (
+            <StockHistory
+              key={refreshKey}
+              product={historyProduct}
+              onOpenInventory={openInventory}
+              onShowAllHistory={() => handlePageChange("history")}
+            />
+          ) : activePage === "analytics" ? (
+            <AnalyticsPage
+              key={refreshKey}
+              onOpenInventory={openInventory}
+              onOpenHistory={() => handlePageChange("history")}
+              onViewHistory={openProductHistory}
             />
           ) : (
             <div className="inventory-with-assistant">
@@ -239,6 +272,7 @@ export default function App() {
                       key={refreshKey}
                       refreshKey={refreshKey}
                       onChanged={handleInventoryChanged}
+                      onViewHistory={openProductHistory}
                     />
                   </section>
                 )}

@@ -1,3 +1,4 @@
+import { inventoryUrl } from "../lib/serviceUrls.js";
 import { useEffect, useState } from "react";
 
 const emptyForm = {
@@ -27,7 +28,7 @@ export default function AddProductForm({ onCreated }) {
 
     async function loadCategories() {
       try {
-        const response = await fetch("/api/categories", {
+        const response = await fetch(inventoryUrl("/categories"), {
           signal: controller.signal,
         });
 
@@ -111,7 +112,7 @@ export default function AddProductForm({ onCreated }) {
     setSaving(true);
 
     try {
-      const response = await fetch("/api/products", {
+      const response = await fetch(inventoryUrl("/products"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

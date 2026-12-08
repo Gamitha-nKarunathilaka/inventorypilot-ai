@@ -1,3 +1,4 @@
+import { jarvisUrl } from "../lib/serviceUrls.js";
 import {
   useEffect,
   useId,
@@ -124,7 +125,7 @@ export default function StockDocumentImport({
       body.append("file", file);
 
       const response = await fetchWithTimeout(
-        "/chat/import-preview",
+        jarvisUrl("/chat/import-preview"),
         {
           method: "POST",
           body,

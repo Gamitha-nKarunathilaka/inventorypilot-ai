@@ -1,7 +1,13 @@
+import { jarvisSocketUrl } from "./serviceUrls.js";
 import { voiceLevel } from "./voiceAudio.js";
 
 export class GeminiLiveAudio {
-  constructor({ onEvent, onPlayback, onClose, onError }) {
+  constructor({
+    onEvent,
+    onPlayback,
+    onClose,
+    onError,
+  }) {
     this.callbacks = {
       onEvent,
       onPlayback,
@@ -12,15 +18,40 @@ export class GeminiLiveAudio {
     this.closed = false;
     this.ready = false;
     this.muted = false;
+
     this.sources = new Set();
     this.nextTime = 0;
+
     this.playbackAnalyser = null;
     this.playbackSamples = null;
     this.playbackFrame = null;
+
+    this.mode = "inventory";
+    this.analyticsRevision = 0;
+    this.analyticsContext = null;
+    this.analyticsContextKey = "";
+
+    this.sessionConnected = false;
+    this.startSent = false;
   }
 
-  async start(language = "si") {
+  async start(
+    language = "si",
+    {
+      mode = "inventory",
+      analyticsContext = null,
+    } = {}
+  ) {
     try {
+      this.mode = mode;
+
+      if (mode === "analytics") {
+        this.analyticsContext = analyticsContext;
+        this.analyticsContextKey =
+          JSON.stringify(analyticsContext);
+        this.analyticsRevision = 1;
+      }
+
       if (
         !navigator.mediaDevices?.getUserMedia ||
         !window.AudioWorkletNode
@@ -38,25 +69,31 @@ export class GeminiLiveAudio {
         return;
       }
 
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-        video: false,
-      });
+      const stream =
+        await navigator.mediaDevices.getUserMedia({
+          audio: {
+            channelCount: 1,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        });
 
       if (this.closed) {
-        stream.getTracks().forEach((track) => track.stop());
+        stream.getTracks().forEach((track) => {
+          track.stop();
+        });
         return;
       }
 
       this.stream = stream;
 
       await this.context.audioWorklet.addModule(
-        new URL("./geminiCapture.worklet.js", import.meta.url)
+        new URL(
+          "./geminiCapture.worklet.js",
+          import.meta.url
+        )
       );
 
       if (this.closed) {
@@ -78,22 +115,12 @@ export class GeminiLiveAudio {
       this.capture.connect(this.silent);
       this.silent.connect(this.context.destination);
 
-      const url = new URL(
-        "/chat/live",
-        window.location.origin
-      );
-
-      url.protocol =
-        window.location.protocol === "https:"
-          ? "wss:"
-          : "ws:";
-
-      this.socket = new WebSocket(url);
+      this.socket = new WebSocket(jarvisSocketUrl("/chat/live"));
       this.socket.binaryType = "arraybuffer";
 
       this.timer = window.setTimeout(() => {
         this.fail(
-          "Live voice did not connect. Check the Python server and Vite WebSocket proxy."
+          "Live voice did not connect. Check the Jarvis server and the allowed frontend origin."
         );
       }, 30000);
 
@@ -101,7 +128,19 @@ export class GeminiLiveAudio {
         this.send({
           type: "start",
           language,
+          mode: this.mode,
+
+          ...(this.mode === "analytics"
+            ? {
+                analytics_context:
+                  this.analyticsContext,
+                analytics_revision:
+                  this.analyticsRevision,
+              }
+            : {}),
         });
+
+        this.startSent = true;
       };
 
       this.socket.onerror = () => {
@@ -133,13 +172,38 @@ export class GeminiLiveAudio {
 
           if (message.type === "ready") {
             window.clearTimeout(this.timer);
+            this.sessionConnected = true;
 
-            this.ready = true;
+            if (this.mode === "analytics") {
+              if (message.mode !== "analytics") {
+                throw new Error(
+                  "Update gemini_live.py and analytics_context.py, then restart Python to use the Analytics analyst."
+                );
+              }
 
-            this.capture.port.postMessage({
-              enabled: !this.muted,
-            });
-          } else if (message.type === "interrupted") {
+              this.acceptAnalyticsRevision(
+                message.analytics_revision
+              );
+
+              if (!this.ready) {
+                this.waitForAnalyticsContext();
+              }
+            } else {
+              this.ready = true;
+
+              this.capture.port.postMessage({
+                enabled: !this.muted,
+              });
+            }
+          } else if (
+            message.type === "analytics_context_ready"
+          ) {
+            this.acceptAnalyticsRevision(
+              message.revision
+            );
+          } else if (
+            message.type === "interrupted"
+          ) {
             this.clearPlayback();
           } else if (message.type === "error") {
             this.fail(message.text);
@@ -149,7 +213,8 @@ export class GeminiLiveAudio {
           this.callbacks.onEvent(message);
         } catch (error) {
           this.fail(
-            error.message || "Could not process live audio."
+            error.message ||
+              "Could not process live audio."
           );
         }
       };
@@ -163,7 +228,9 @@ export class GeminiLiveAudio {
           return;
         }
 
-        if (this.socket.readyState !== WebSocket.OPEN) {
+        if (
+          this.socket.readyState !== WebSocket.OPEN
+        ) {
           return;
         }
 
@@ -171,7 +238,6 @@ export class GeminiLiveAudio {
           this.fail(
             "Your connection is too slow for live audio. Please reconnect."
           );
-
           return;
         }
 
@@ -182,7 +248,8 @@ export class GeminiLiveAudio {
         this.fail(
           error.name === "NotAllowedError"
             ? "Allow microphone access, then connect again."
-            : error.message || "Could not start live voice."
+            : error.message ||
+                "Could not start live voice."
         );
       }
     }
@@ -200,12 +267,99 @@ export class GeminiLiveAudio {
     return false;
   }
 
+  waitForAnalyticsContext() {
+    window.clearTimeout(this.contextTimer);
+
+    this.contextTimer = window.setTimeout(() => {
+      this.fail(
+        "The analyst could not sync the current charts. Reconnect and try again."
+      );
+    }, 10000);
+  }
+
+  acceptAnalyticsRevision(revision) {
+    if (
+      this.mode !== "analytics" ||
+      !Number.isSafeInteger(revision) ||
+      revision < 1 ||
+      revision > this.analyticsRevision
+    ) {
+      throw new Error(
+        "Invalid analytics context acknowledgement."
+      );
+    }
+
+    if (revision !== this.analyticsRevision) {
+      return;
+    }
+
+    window.clearTimeout(this.contextTimer);
+
+    this.ready = true;
+
+    this.capture?.port.postMessage({
+      enabled: !this.muted,
+    });
+  }
+
+  updateAnalyticsContext(snapshot) {
+    if (
+      this.closed ||
+      this.mode !== "analytics"
+    ) {
+      return false;
+    }
+
+    const key = JSON.stringify(snapshot);
+
+    if (key === this.analyticsContextKey) {
+      return true;
+    }
+
+    this.analyticsContext = snapshot;
+    this.analyticsContextKey = key;
+    this.analyticsRevision += 1;
+
+    const wasReady = this.ready;
+    this.ready = false;
+
+    this.capture?.port.postMessage({
+      enabled: false,
+    });
+
+    if (wasReady) {
+      this.send({
+        type: "audio_end",
+      });
+    }
+
+    if (this.startSent) {
+      this.send({
+        type: "analytics_context",
+        revision: this.analyticsRevision,
+        snapshot,
+      });
+    }
+
+    if (this.sessionConnected) {
+      this.waitForAnalyticsContext();
+    }
+
+    this.callbacks.onEvent({
+      type: "analytics_context_syncing",
+    });
+
+    return true;
+  }
+
   setMuted(muted) {
     this.muted = muted;
 
-    this.stream?.getAudioTracks().forEach((track) => {
-      track.enabled = !muted;
-    });
+    this.stream
+      ?.getAudioTracks()
+      .forEach((track) => {
+        track.enabled = !muted;
+      });
 
     this.capture?.port.postMessage({
       enabled: this.ready && !muted,
@@ -219,7 +373,10 @@ export class GeminiLiveAudio {
   }
 
   play(bytes) {
-    if (!bytes.byteLength || bytes.byteLength % 2) {
+    if (
+      !bytes.byteLength ||
+      bytes.byteLength % 2
+    ) {
       throw new Error("Invalid reply audio.");
     }
 
@@ -256,16 +413,22 @@ export class GeminiLiveAudio {
     }
 
     if (!this.playbackAnalyser) {
-      // Measure the audio being played, not arriving network packets or the mic.
-      this.playbackAnalyser = this.context.createAnalyser();
+      this.playbackAnalyser =
+        this.context.createAnalyser();
+
       this.playbackAnalyser.fftSize = 1024;
+
       this.playbackSamples = new Float32Array(
         this.playbackAnalyser.fftSize
       );
-      this.playbackAnalyser.connect(this.context.destination);
+
+      this.playbackAnalyser.connect(
+        this.context.destination
+      );
     }
 
-    const source = this.context.createBufferSource();
+    const source =
+      this.context.createBufferSource();
 
     source.buffer = buffer;
     source.connect(this.playbackAnalyser);
@@ -279,6 +442,7 @@ export class GeminiLiveAudio {
 
       if (!this.sources.size) {
         this.resetPlaybackLevel();
+
         if (!this.closed) {
           this.callbacks.onPlayback(false);
         }
@@ -291,7 +455,11 @@ export class GeminiLiveAudio {
       source.onended = null;
       source.disconnect();
       this.sources.delete(source);
-      if (!this.sources.size) this.resetPlaybackLevel();
+
+      if (!this.sources.size) {
+        this.resetPlaybackLevel();
+      }
+
       throw error;
     }
 
@@ -300,11 +468,13 @@ export class GeminiLiveAudio {
   }
 
   startPlaybackMeter() {
-    // One meter for the whole playback queue, not a new loop per PCM chunk.
-    if (this.playbackFrame !== null) return;
+    if (this.playbackFrame !== null) {
+      return;
+    }
 
     const measure = () => {
       this.playbackFrame = null;
+
       if (
         this.closed ||
         !this.sources.size ||
@@ -320,19 +490,30 @@ export class GeminiLiveAudio {
       );
 
       let energy = 0;
+
       for (const sample of this.playbackSamples) {
         energy += sample * sample;
       }
 
-      const rms = Math.sqrt(energy / this.playbackSamples.length);
-      const target = Math.min(1, Math.max(0, rms - 0.006) * 8);
+      const rms = Math.sqrt(
+        energy / this.playbackSamples.length
+      );
 
-      // JarvisHead already reads this value for jaw, mouth and head movement.
-      voiceLevel.current = voiceLevel.current * 0.6 + target * 0.4;
-      this.playbackFrame = requestAnimationFrame(measure);
+      const target = Math.min(
+        1,
+        Math.max(0, rms - 0.006) * 8
+      );
+
+      voiceLevel.current =
+        voiceLevel.current * 0.6 +
+        target * 0.4;
+
+      this.playbackFrame =
+        requestAnimationFrame(measure);
     };
 
-    this.playbackFrame = requestAnimationFrame(measure);
+    this.playbackFrame =
+      requestAnimationFrame(measure);
   }
 
   resetPlaybackLevel() {
@@ -340,6 +521,7 @@ export class GeminiLiveAudio {
       cancelAnimationFrame(this.playbackFrame);
       this.playbackFrame = null;
     }
+
     voiceLevel.current = 0;
   }
 
@@ -350,7 +532,7 @@ export class GeminiLiveAudio {
       try {
         source.stop();
       } catch {
-        // The audio source may already have stopped.
+        // It may already have stopped.
       }
 
       source.disconnect();
@@ -387,8 +569,10 @@ export class GeminiLiveAudio {
     this.ready = false;
 
     window.clearTimeout(this.timer);
+    window.clearTimeout(this.contextTimer);
 
     this.clearPlayback();
+
     this.playbackAnalyser?.disconnect();
     this.playbackAnalyser = null;
     this.playbackSamples = null;

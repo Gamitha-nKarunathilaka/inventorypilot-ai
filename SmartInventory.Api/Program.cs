@@ -10,7 +10,15 @@ var connectionString = builder.Configuration.GetConnectionString("Inventory")
 builder.Services.AddDbContext<InventoryContext>(options =>
     options.UseNpgsql(connectionString));
 
+var frontendOrigin = builder.Configuration["FRONTEND_ORIGIN"] ?? "http://localhost:5173";
+builder.Services.AddCors(options =>
+    options.AddPolicy("Frontend", policy => policy
+        .WithOrigins(frontendOrigin.TrimEnd('/'))
+        .AllowAnyHeader()
+        .AllowAnyMethod()));
+
 var app = builder.Build();
+app.UseCors("Frontend");
 
 app.MapGet("/", () => "Smart Inventory API is running!");
 

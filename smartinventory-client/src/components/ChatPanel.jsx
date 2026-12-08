@@ -1,3 +1,4 @@
+import { jarvisUrl } from "../lib/serviceUrls.js";
 import {
   useEffect,
   useImperativeHandle,
@@ -111,7 +112,7 @@ export default function ChatPanel({
     ]);
 
     try {
-      const response = await fetch("/agent/chat", {
+      const response = await fetch(jarvisUrl("/chat"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

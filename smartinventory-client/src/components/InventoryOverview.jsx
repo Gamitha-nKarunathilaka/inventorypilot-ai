@@ -1,3 +1,4 @@
+import { inventoryUrl } from "../lib/serviceUrls.js";
 import { useEffect, useState } from "react";
 
 const numberFormat = new Intl.NumberFormat("en-US");
@@ -55,7 +56,7 @@ export default function InventoryOverview({
       setLoading(true);
       setError("");
       try {
-        const response = await fetch("/api/products", {
+        const response = await fetch(inventoryUrl("/products"), {
           signal: controller.signal, cache: "no-store",
         });
         if (!response.ok) {

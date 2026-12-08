@@ -1,3 +1,4 @@
+import { jarvisUrl } from "../lib/serviceUrls.js";
 import {
   useCallback,
   useEffect,
@@ -102,7 +103,7 @@ export default function ReplyAudio({
 
     async function loadAudio() {
       try {
-        const response = await fetch("/agent/speech", {
+        const response = await fetch(jarvisUrl("/speech"), {
           method: "POST",
           headers: {
             "Content-Type": "application/json",

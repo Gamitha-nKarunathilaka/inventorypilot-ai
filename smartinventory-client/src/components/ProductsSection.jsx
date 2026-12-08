@@ -1,3 +1,4 @@
+import { inventoryUrl } from "../lib/serviceUrls.js";
 import { useEffect, useRef, useState } from "react";
 
 const MAX_INT = 2147483647;
@@ -30,7 +31,7 @@ function validProduct(product) {
 
 async function apiRequest(
   path,
-  { method = "GET", body, signal } = {}
+  { method = "GET", body, signal, headers = {} } = {}
 ) {
   const writing = method !== "GET";
   const controller = writing ? new AbortController() : null;
@@ -43,16 +44,17 @@ async function apiRequest(
     let response;
 
     try {
-      response = await fetch(`/api${path}`, {
+      response = await fetch(inventoryUrl(path), {
         method,
         signal: controller?.signal ?? signal,
         cache: "no-store",
+        headers: {
+          ...(body ? { "Content-Type": "application/json" } : {}),
+          ...headers,
+        },
 
         ...(body
           ? {
-              headers: {
-                "Content-Type": "application/json",
-              },
               body: JSON.stringify(body),
             }
           : {}),
@@ -77,9 +79,11 @@ async function apiRequest(
     if (!accepted.includes(response.status)) {
       let message =
         `Request failed. HTTP status: ${response.status}`;
+      let reloadRequired = false;
 
       try {
         const data = await response.json();
+        reloadRequired = data?.code === "stock_conflict";
 
         const validation =
           data?.errors && typeof data.errors === "object"
@@ -112,6 +116,7 @@ async function apiRequest(
       );
 
       error.uncertain = uncertain;
+      error.reloadRequired = reloadRequired;
       throw error;
     }
 
@@ -149,6 +154,7 @@ function EditProductForm({
 
   const savingRef = useRef(false);
   const mountedRef = useRef(false);
+  const originalQuantityRef = useRef(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -197,6 +203,7 @@ function EditProductForm({
 
         if (!controller.signal.aborted) {
           setCategories(items);
+          originalQuantityRef.current = product.quantity;
 
           setForm({
             name: product.name,
@@ -301,13 +308,16 @@ function EditProductForm({
       await apiRequest(`/products/${productId}`, {
         method: "PUT",
         body: payload,
+        headers: {
+          "X-Expected-Quantity": String(originalQuantityRef.current),
+        },
       });
 
       saved = true;
     } catch (err) {
       if (mountedRef.current) {
         setError(err.message || "Could not save product.");
-        setNeedsReload(Boolean(err.uncertain));
+        setNeedsReload(Boolean(err.uncertain || err.reloadRequired));
       }
     } finally {
       savingRef.current = false;
@@ -498,6 +508,7 @@ function EditProductForm({
 export default function ProductsSection({
   refreshKey = 0,
   onChanged,
+  onViewHistory,
 }) {
   const [products, setProducts] = useState([]);
   const [search, setSearch] = useState("");
@@ -607,6 +618,9 @@ export default function ProductsSection({
     try {
       await apiRequest(`/products/${product.id}`, {
         method: "DELETE",
+        headers: {
+          "X-Expected-Quantity": String(product.quantity),
+        },
       });
 
       deleted = true;
@@ -615,7 +629,7 @@ export default function ProductsSection({
         setActionError(
           err.message || "Could not delete product."
         );
-        setNeedsRefresh(Boolean(err.uncertain));
+        setNeedsRefresh(Boolean(err.uncertain || err.reloadRequired));
       }
     } finally {
       deletingRef.current = false;
@@ -807,7 +821,19 @@ export default function ProductsSection({
                       </td>
 
                       <td className="px-4 py-4">
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
+                          {onViewHistory && (
+                            <button
+                              type="button"
+                              disabled={actionsDisabled}
+                              onClick={() => onViewHistory(product)}
+                              aria-label={`View stock history for ${product.name} (${product.sku})`}
+                              className={`${buttonClass} bg-slate-100 text-slate-700 hover:bg-slate-200`}
+                            >
+                              History
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             disabled={actionsDisabled}
@@ -866,3 +892,4 @@ export default function ProductsSection({
     </div>
   );
 }
+

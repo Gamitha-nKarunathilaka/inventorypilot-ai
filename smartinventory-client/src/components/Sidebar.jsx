@@ -1,19 +1,22 @@
 const navigation = [
   { id: "overview", label: "Overview", icon: "home", available: true },
   { id: "inventory", label: "Inventory", icon: "box", available: true },
+  { id: "analytics", label: "Analytics", icon: "chart", available: true },
+  { id: "history", label: "History", icon: "history", available: true },
   { id: "purchases", label: "Purchases", icon: "cart", available: false },
   { id: "sales", label: "Sales", icon: "chart", available: false },
   { id: "reports", label: "Reports", icon: "file", available: false },
   { id: "settings", label: "Settings", icon: "settings", available: false },
 ];
 
-export function Icon({ name, className = "h-5 w-5" }) {
+export function Icon({ name, className = "h-5 w-5", size }) {
   const paths = {
     home: "m3 10 9-7 9 7M5 9v12h5v-7h4v7h5V9",
     box: "m12 3 9 5v8l-9 5-9-5V8l9-5Zm0 10 9-5M12 13 3 8m9 5v8M7.5 5.5l9 5",
     cart: "M2 3h3l3 13h11l3-9H6m3 13h.01M18 20h.01",
     chart: "M4 20h16M6 16v-5m6 5V4m6 12V8",
     file: "M14 2H5v20h14V7l-5-5Zm0 0v6h5M8 12h8m-8 4h8",
+    history: "M3 11a9 9 0 1 1 2.6 7.4M3 4v7h7m2-4v5l3 2",
     settings: "M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6",
     mic: "M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0V5Zm-3 6v1a6 6 0 0 0 12 0v-1m-6 7v4m-4 0h8",
     chat: "M21 11a8 8 0 0 1-8 8H9l-6 3V11a9 9 0 0 1 18 0ZM7 10h10m-10 4h6",
@@ -32,6 +35,13 @@ export function Icon({ name, className = "h-5 w-5" }) {
       strokeLinecap="round"
       strokeLinejoin="round"
       className={className}
+      width={size}
+      height={size}
+      style={
+        size === undefined
+          ? undefined
+          : { width: size, height: size, flexShrink: 0 }
+      }
       aria-hidden="true"
     >
       <path d={paths[name] || paths.box} />
@@ -41,7 +51,7 @@ export function Icon({ name, className = "h-5 w-5" }) {
 
 export default function Sidebar({ activePage, onPageChange }) {
   return (
-    <aside className="border-b border-cyan-900/60 bg-[#04121e] lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-60 lg:shrink-0 lg:flex-col lg:border-b-0 lg:border-r">
+    <aside className="border-b border-cyan-900/60 bg-[#04121e] lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-60 lg:shrink-0 lg:flex-col lg:overflow-y-auto lg:border-b-0 lg:border-r">
       <div className="flex items-center gap-3 border-b border-cyan-900/40 px-5 py-6">
         <svg className="h-12 w-12 shrink-0 text-cyan-400" viewBox="0 0 52 52" fill="none" aria-hidden="true">
           <circle cx="26" cy="26" r="23" stroke="currentColor" strokeWidth="2" strokeDasharray="40 7 14 7" />
@@ -69,11 +79,11 @@ export default function Sidebar({ activePage, onPageChange }) {
               onClick={() => onPageChange(item.id)}
               className={`flex shrink-0 items-center gap-3 rounded-xl border px-4 py-3 text-left text-sm font-medium transition-colors lg:w-full lg:py-4 ${
                 active
-                  ? "border-cyan-400/40 bg-cyan-500/10 text-cyan-100 shadow-[inset_3px_0_0_#22d3ee]"
+                  ? "border-cyan-400 bg-cyan-400 text-[#003044] shadow-sm"
                   : "border-transparent text-slate-300 enabled:hover:bg-cyan-950/50 enabled:hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
               }`}
             >
-              <Icon name={item.icon} className={`h-5 w-5 shrink-0 ${active ? "text-cyan-300" : ""}`} />
+              <Icon name={item.icon} size={20} className={`h-5 w-5 shrink-0 ${active ? "text-[#003044]" : ""}`} />
               {item.label}
             </button>
           );

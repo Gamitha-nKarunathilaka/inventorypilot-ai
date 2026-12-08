@@ -1,3 +1,4 @@
+import { inventoryUrl } from "./serviceUrls.js";
 const MAX_INT = 2147483647;
 const MAX_PRICE = 999999999.99;
 
@@ -46,8 +47,8 @@ async function readList(url) {
 
 export async function loadImportCatalog() {
   const [categories, products] = await Promise.all([
-    readList("/api/categories"),
-    readList("/api/products"),
+    readList(inventoryUrl("/categories")),
+    readList(inventoryUrl("/products")),
   ]);
 
   const invalidCategories = categories.some(
@@ -288,12 +289,13 @@ export async function saveDraftRows(
 
     try {
       response = await fetchWithTimeout(
-        "/api/products",
+        inventoryUrl("/products"),
         {
           method: "POST",
 
           headers: {
             "Content-Type": "application/json",
+            "X-Inventory-Source": "Import",
           },
 
           body: JSON.stringify({
